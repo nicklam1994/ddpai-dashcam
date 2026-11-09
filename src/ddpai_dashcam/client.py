@@ -384,6 +384,9 @@ class Camera:
             if isinstance(img, str) and img.lower().endswith((".jpg", ".jpeg")):
                 item = CameraFile.from_raw(row, kind="photo")
                 item.name = img
+                # 事件列的 size 是「配對影片」的大小（10 MB），不是這張縮圖的。
+                # 寧可顯示「—」也不要報錯數字。
+                item.size = None
                 photos.append(item)
         return photos
 

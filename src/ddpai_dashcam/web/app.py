@@ -432,6 +432,53 @@ def api_photo_in_folder(folder: str, name: str) -> Response:
     return FileResponse(path, media_type="image/jpeg")
 
 
+@app.post("/api/camera-download")
+def api_camera_download(payload: Dict[str, Any] = Body(...)) -> Any:
+    """批量下載相機上的檔案。
+
+    照片（.jpg）存到相冊 `photos/camera/`，影片存到 `downloads/`。
+    一次處理多個檔名，回傳每個檔案的成功／失敗。
+    """
+    names = [str(n).strip() for n in (payload or {}).get("names", []) if str(n).strip()]
+    if not names:
+        return fail(ValueError("未指定檔名"), status=400)
+
+    results: Dict[str, Any] = {}
+    try:
+        camera = get_camera()
+    except Exception as exc:  # noqa: BLE001
+        return fail(exc)
+
+    for name in names:
+        try:
+            if name.lower().endswith((".jpg", ".jpeg")):
+                path = camera.download_photo(name, dest_dir=PHOTO_DIR / "camera")
+            else:
+                path = camera.download(name, DOWNLOAD_DIR)
+            results[name] = {
+                "ok": True,
+                "path": str(path),
+                "bytes": path.stat().st_size,
+            }
+        except Exception as exc:  # noqa: BLE001
+            results[name] = {"ok": False, "error": str(exc)[:200]}
+
+    ok_count = sum(1 for item in results.values() if item["ok"])
+    return ok({"results": results, "ok_count": ok_count, "total": len(names)})
+
+
+@app.post("/api/camera-delete-batch")
+def api_camera_delete_batch(payload: Dict[str, Any] = Body(...)) -> Any:
+    """批量刪除相機上的檔案（一次一個請求，payload 是 {"file":[...]}）。"""
+    names = [str(n).strip() for n in (payload or {}).get("names", []) if str(n).strip()]
+    if not names:
+        return fail(ValueError("未指定檔名"), status=400)
+    try:
+        return ok(get_camera().delete_files(names))
+    except Exception as exc:  # noqa: BLE001
+        return fail(exc)
+
+
 @app.delete("/api/camera-media/{name:path}")
 def api_camera_delete(name: str) -> Any:
     """刪除相機上的檔案（影片或照片）。"""

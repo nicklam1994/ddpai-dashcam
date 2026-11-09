@@ -135,6 +135,26 @@
     text-shadow: 0 2px 10px rgba(0,0,0,.8); pointer-events: none;
   }
 
+  /* 多選 */
+  .selbox {
+    position: absolute; top: 6px; left: 6px; width: 20px; height: 20px;
+    margin: 0; padding: 0; cursor: pointer; accent-color: #38bdf8; z-index: 2;
+  }
+  .thumb.selected { outline: 2px solid #38bdf8; outline-offset: -2px; }
+  .thumb .badge { left: 32px; }
+  .selbar {
+    position: sticky; bottom: 0; margin-top: 14px; display: none;
+    align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 10px 14px; border-radius: 12px;
+    background: #16202b; border: 1px solid #2b4258;
+    box-shadow: 0 -6px 22px rgba(0,0,0,.45);
+  }
+  .selbar.show { display: flex; }
+  .selbar .count { font-size: 13.5px; color: #bfe9ff; }
+  table tr.picked { background: #14212d; }
+  th.chk, td.chk { width: 34px; text-align: center; }
+  td.chk input { accent-color: #38bdf8; cursor: pointer; }
+
   #banner {
     display: none; margin: 0 0 14px; padding: 11px 14px; border-radius: 10px;
     background: #2a1214; border: 1px solid #4b1f22; color: #ffd7d7; font-size: 14px;
@@ -224,6 +244,15 @@
     <div id="pane-events" hidden></div>
     <div id="pane-local" hidden></div>
     <div id="pane-doctor" hidden><pre id="doctor-out">按「重新整理」載入診斷。</pre></div>
+
+    <div class="selbar" id="selbar">
+      <span class="count" id="sel-count">已選 0 個</span>
+      <button id="sel-all">全選</button>
+      <button id="sel-none">取消全選</button>
+      <span class="grow"></span>
+      <button id="sel-download" class="primary">批次下載</button>
+      <button id="sel-delete">批次刪除</button>
+    </div>
   </section>
 </main>
 
@@ -572,20 +601,23 @@ async function loadCameraAlbum(src) {
       $("pane-gallery").innerHTML = `<div class="empty">${isEvents ? "沒有事件錄影" : "相機上沒有錄影"}</div>`;
       return;
     }
-    // 相機上的檔案量大，用表格（可下載到本機），不用縮圖牆
-    const head = `<tr><th>檔名</th><th>開始時間</th><th class="num">長度</th><th class="num">大小</th><th class="num">操作</th></tr>`;
+    // 相機上的檔案量大，用表格（可多選下載／刪除）
+    const head = `<tr><th class="chk"><input type="checkbox" id="chk-all" title="全選"></th>
+      <th>檔名</th><th>開始時間</th><th class="num">長度</th><th class="num">大小</th><th class="num">操作</th></tr>`;
     const body = rows.map(f => `
-      <tr>
+      <tr data-row="${encodeURIComponent(f.name)}">
+        <td class="chk"><input type="checkbox" data-sel="${encodeURIComponent(f.name)}"></td>
         <td class="name">${f.basename}</td>
         <td>${f.start || "—"}</td>
         <td class="num">${fmtDur(f.duration)}</td>
         <td class="num">${fmtSize(f.size)}</td>
         <td class="num"><span class="actions">
           <button data-play="${encodeURIComponent(f.name)}">播放</button>
-          <button data-dl="${encodeURIComponent(f.name)}">下載</button>
+          <button data-cam-dl="${encodeURIComponent(f.name)}">下載</button>
         </span></td>
       </tr>`).join("");
     $("pane-gallery").innerHTML = `<table>${head}${body}</table>`;
+    refreshSelectionUI();
   } catch (err) {
     $("pane-gallery").innerHTML = '<div class="empty">讀不到相機相簿（相機可能未連線）</div>';
     $("gal-meta").textContent = "";
@@ -597,10 +629,97 @@ function cameraCards(items, kind) {
   if (!items.length) return '<div class="empty">沒有照片</div>';
   const cards = items.map(item => `
     <div class="thumb" data-open="camera-photo:${encodeURIComponent(item.name)}">
+      <input type="checkbox" class="selbox" data-sel="${encodeURIComponent(item.name)}"
+             title="選取" onclick="event.stopPropagation()">
       <img src="/api/camera-photo/${encodeURIComponent(item.basename)}" alt="${item.basename}" loading="lazy">
       <div class="cap"><span>${item.start || ""}</span><span class="sz">${fmtSize(item.size)}</span></div>
     </div>`).join("");
   return `<div class="galgrid">${cards}</div>`;
+}
+
+/* ── 多選（相機分頁）────────────────────────────────────── */
+function visibleNames() {
+  return Array.from(document.querySelectorAll("[data-sel]")).map(
+    el => decodeURIComponent(el.dataset.sel)
+  );
+}
+
+function refreshSelectionUI() {
+  const selected = document.querySelectorAll("[data-sel]:checked").length;
+  $("sel-count").textContent = `已選 ${selected} 個`;
+  $("selbar").classList.toggle("show", state.tab === "gallery"
+    && ["camera-photos", "camera-events", "camera-videos"].includes(state.src)
+    && visibleNames().length > 0);
+  document.querySelectorAll("[data-row]").forEach(row => {
+    const box = row.querySelector("[data-sel]");
+    row.classList.toggle("picked", !!(box && box.checked));
+  });
+  document.querySelectorAll(".thumb").forEach(t => {
+    const box = t.querySelector("[data-sel]");
+    t.classList.toggle("selected", !!(box && box.checked));
+  });
+  const all = $("chk-all");
+  if (all) {
+    const boxes = document.querySelectorAll("[data-sel]");
+    all.checked = boxes.length > 0 && selected === boxes.length;
+    all.indeterminate = selected > 0 && selected < boxes.length;
+  }
+}
+
+function selectedNames() {
+  return Array.from(document.querySelectorAll("[data-sel]:checked")).map(
+    el => decodeURIComponent(el.dataset.sel)
+  );
+}
+
+async function batchDownload() {
+  const names = selectedNames();
+  if (!names.length) return;
+  banner(`正在從相機下載 ${names.length} 個檔案…（影片較慢，請勿關閉頁面）`, "info");
+  try {
+    const data = await api("/api/camera-download", {
+      method: "POST", body: JSON.stringify({ names }),
+    });
+    const failed = Object.entries(data.results).filter(([, v]) => !v.ok);
+    banner(`已下載 ${data.ok_count}/${data.total} 個檔案` +
+           (failed.length ? `，${failed.length} 個失敗：${failed.map(([k]) => k).join(", ")}` : ""),
+           failed.length ? "error" : "info");
+    await loadGallery();
+    refreshSelectionUI();
+  } catch (err) {
+    banner("批次下載失敗：" + err.message);
+  }
+}
+
+async function batchDelete() {
+  const names = selectedNames();
+  if (!names.length) return;
+  if (!confirm(`從相機刪除這 ${names.length} 個檔案？此操作不可復原。`)) return;
+  try {
+    const data = await api("/api/camera-delete-batch", {
+      method: "POST", body: JSON.stringify({ names }),
+    });
+    banner(`已從相機刪除 ${data.count} 個檔案`, "info");
+    await loadGallery();
+    refreshSelectionUI();
+  } catch (err) {
+    banner("批次刪除失敗：" + err.message);
+  }
+}
+
+async function downloadOneFromCamera(encodedName) {
+  const name = decodeURIComponent(encodedName);
+  banner(`正在下載 ${name}…`, "info");
+  try {
+    const data = await api("/api/camera-download", {
+      method: "POST", body: JSON.stringify({ names: [name] }),
+    });
+    const item = data.results[name];
+    if (!item || !item.ok) throw new Error((item && item.error) || "下載失敗");
+    banner(`已下載 ${name}（${fmtSize(item.bytes)}）→ ${item.path}`, "info");
+  } catch (err) {
+    banner("下載失敗：" + err.message);
+  }
 }
 
 function openPhoto(name, url) {
@@ -632,9 +751,27 @@ function renderTabs() {
   if (state.tab === "events") loadEvents();
   if (state.tab === "local") loadLocal();
   if (state.tab === "doctor") loadDoctor();
+  refreshSelectionUI();
 }
 
+document.addEventListener("change", (event) => {
+  if (event.target.id === "chk-all") {
+    const on = event.target.checked;
+    document.querySelectorAll("[data-sel]").forEach(box => { box.checked = on; });
+    refreshSelectionUI();
+    return;
+  }
+  if (event.target.matches("[data-sel]")) {
+    refreshSelectionUI();
+  }
+});
+
 document.addEventListener("click", (event) => {
+  const camDl = event.target.closest("[data-cam-dl]");
+  if (camDl) {
+    downloadOneFromCamera(camDl.dataset.camDl);
+    return;
+  }
   const camSnap = event.target.closest("#btn-cam-snap");
   if (camSnap) {
     cameraCapture(camSnap);
@@ -644,6 +781,7 @@ document.addEventListener("click", (event) => {
   if (srcBtn) {
     state.src = srcBtn.dataset.src;
     document.querySelectorAll(".src").forEach(b => b.classList.toggle("active", b === srcBtn));
+    document.querySelectorAll("[data-sel]").forEach(box => { box.checked = false; });
     state.tab = "gallery"; renderTabs();
     return;
   }
@@ -680,6 +818,16 @@ $("btn-live").onclick = toggleLive;
 $("btn-snap").onclick = snap;
 $("btn-rec").onclick = recordClip;
 $("viewer-close").onclick = () => { $("viewer-img").removeAttribute("src"); $("viewer").close(); };
+$("sel-all").onclick = () => {
+  document.querySelectorAll("[data-sel]").forEach(box => { box.checked = true; });
+  refreshSelectionUI();
+};
+$("sel-none").onclick = () => {
+  document.querySelectorAll("[data-sel]").forEach(box => { box.checked = false; });
+  refreshSelectionUI();
+};
+$("sel-download").onclick = batchDownload;
+$("sel-delete").onclick = batchDelete;
 $("viewer-dl").onclick = () => {
   const name = $("viewer-name").textContent;
   if (!name) return;
